@@ -333,7 +333,7 @@ func TestRunRestartPassesBin(t *testing.T) {
 
 		var got binSpec
 		orig := restartSpawn
-		restartSpawn = func(_, _, _, _, _ string, _ modelSpec, bin binSpec, _ int) error {
+		restartSpawn = func(_, _, _, _, _ string, _ modelSpec, bin binSpec, _ map[string]string, _ int) error {
 			got = bin
 			return nil
 		}
@@ -398,7 +398,7 @@ func TestRunSpawnRecordsPinnedBin(t *testing.T) {
 	pkillHandle(handle)
 	t.Cleanup(func() { pkillHandle(handle) })
 
-	if err := runSpawn(handle, "bridge-claude2", t.TempDir(), "", "", modelSpec{}, binSpec{Name: "bridge-claude2@pinned", Source: binSourceFlag}, 10, stoppedIgnore); err != nil {
+	if err := runSpawn(handle, "bridge-claude2", t.TempDir(), "", "", modelSpec{}, binSpec{Name: "bridge-claude2@pinned", Source: binSourceFlag}, nil, 10, stoppedIgnore); err != nil {
 		t.Fatalf("runSpawn: %v", err)
 	}
 	st, err := state.Load()

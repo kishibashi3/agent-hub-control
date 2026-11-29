@@ -29,6 +29,9 @@ type BridgeConfig struct {
 	// (検査は bridge package の set / spawn 時)。fleet の start --all と watchdog もこの値で起動するので、
 	// 1 体だけ別 build で動かす指定はここに持つ。
 	Bin string `json:"bin,omitempty"`
+	// Env は起動する bridge に渡す追加の環境変数 (issue #105)。spawn / restart / start --all / watchdog で
+	// 継承した env の後ろに追加する (同じ KEY は config が勝つ)。値は伏せない (secret 用途は想定しない)。
+	Env map[string]string `json:"env,omitempty"`
 }
 
 // Stopped は config が「止めてある」(stopped_at あり) かを返す。

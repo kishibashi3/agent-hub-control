@@ -53,7 +53,7 @@ func runStartOne(handle string, timeout int) error {
 		bridgeType = defaultBridgeType
 	}
 	// stopped_at は runSpawn が running チェックを通った後に消す (issue #98, PR #102 review Minor 2)。
-	return runSpawn(handle, bridgeType, cfg.Workdir, cfg.Tenant, cfg.DisplayName, modelSpec{ID: cfg.Model, Source: modelSourceConfig}, configBin(cfg), timeout, stoppedClear)
+	return runSpawn(handle, bridgeType, cfg.Workdir, cfg.Tenant, cfg.DisplayName, modelSpec{ID: cfg.Model, Source: modelSourceConfig}, configBin(cfg), cfg.Env, timeout, stoppedClear)
 }
 
 func runStartAll(timeout int) error {
@@ -100,7 +100,7 @@ func runStartAll(timeout int) error {
 			bridgeType = defaultBridgeType
 		}
 		fmt.Fprintf(os.Stderr, "starting @%s (type=%s, workdir=%s)...\n", cfg.Handle, bridgeType, cfg.Workdir)
-		err := runSpawn(cfg.Handle, bridgeType, cfg.Workdir, cfg.Tenant, cfg.DisplayName, modelSpec{ID: cfg.Model, Source: modelSourceConfig}, configBin(cfg), timeout, stoppedSkip)
+		err := runSpawn(cfg.Handle, bridgeType, cfg.Workdir, cfg.Tenant, cfg.DisplayName, modelSpec{ID: cfg.Model, Source: modelSourceConfig}, configBin(cfg), cfg.Env, timeout, stoppedSkip)
 		var stoppedErr *errStoppedInConfig
 		if errors.As(err, &stoppedErr) {
 			fmt.Fprintf(os.Stderr, "skipping @%s (%v)\n", cfg.Handle, stoppedErr)

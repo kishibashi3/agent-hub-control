@@ -132,7 +132,12 @@ func runWatchdogOnce() (onceSummary, error) {
 		wg.Add(1)
 		go func(i int, e state.Entry) {
 			defer wg.Done()
-			err := runSpawn(e.Handle, e.BridgeType, e.Workdir, e.Tenant, "", modelSpec{ID: e.Model, Source: modelSourceState}, respawnBin(e), defaultSpawnTimeoutS, stoppedIgnore)
+			// config から env を取得 (issue #105)
+			var configEnv map[string]string
+			if cfg, err := bridgecfg.Load(e.Handle); err == nil && cfg != nil {
+				configEnv = cfg.Env
+			}
+			err := runSpawn(e.Handle, e.BridgeType, e.Workdir, e.Tenant, "", modelSpec{ID: e.Model, Source: modelSourceState}, respawnBin(e), configEnv, defaultSpawnTimeoutS, stoppedIgnore)
 			results[i] = respawnResult{handle: e.Handle, err: err}
 		}(i, e)
 	}

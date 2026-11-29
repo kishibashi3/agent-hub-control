@@ -18,8 +18,8 @@ const restartKillGrace = 5 * time.Second
 
 // restartSpawn は re-spawn の実体。テストで差し替える (実 bridge binary を起動させないため)。
 // restart は config の stopped_at を見ない / 変えない (issue #98: 記録も消去もしない)。
-var restartSpawn = func(participant, bridgeType, workdir, tenantFlag, displayName string, model modelSpec, bin binSpec, timeoutS int) error {
-	return runSpawn(participant, bridgeType, workdir, tenantFlag, displayName, model, bin, timeoutS, stoppedIgnore)
+var restartSpawn = func(participant, bridgeType, workdir, tenantFlag, displayName string, model modelSpec, bin binSpec, configEnv map[string]string, timeoutS int) error {
+	return runSpawn(participant, bridgeType, workdir, tenantFlag, displayName, model, bin, configEnv, timeoutS, stoppedIgnore)
 }
 
 func NewRestartCmd() *cobra.Command {
@@ -110,6 +110,11 @@ func runRestart(handle, displayName string, spawnTimeoutS int, stopTimeout time.
 	}
 	// bin も同じく config > state の前回値 (issue #88)。どちらも無ければ env / 既定の symlink。
 	savedBin := pinFromConfigOrState(entry, cfg)
+	// env も config から取得 (issue #105)
+	var configEnv map[string]string
+	if cfg != nil {
+		configEnv = cfg.Env
+	}
 	if savedBridgeType == "" {
 		savedBridgeType = defaultBridgeType
 	}
@@ -174,7 +179,7 @@ func runRestart(handle, displayName string, spawnTimeoutS int, stopTimeout time.
 
 	// ── 3. spawn ─────────────────────────────────────────────────────────
 	fmt.Fprintf(os.Stderr, "re-spawning @%s (type=%s, workdir=%s)...\n", handle, savedBridgeType, savedWorkdir)
-	return restartSpawn(handle, savedBridgeType, savedWorkdir, savedTenant, displayName, savedModel, savedBin, spawnTimeoutS)
+	return restartSpawn(handle, savedBridgeType, savedWorkdir, savedTenant, displayName, savedModel, savedBin, configEnv, spawnTimeoutS)
 }
 
 // runRestartAll は既知の bridge を 1 体ずつ順に restart する (並列化はしない、issue #92)。

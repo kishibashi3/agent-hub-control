@@ -34,6 +34,8 @@ func newConfigSetCmd() *cobra.Command {
 		displayName string
 		model       string
 		bin         string
+		envs        []string
+		unsetEnvs   []string
 	)
 
 	cmd := &cobra.Command{
@@ -83,6 +85,30 @@ func newConfigSetCmd() *cobra.Command {
 				existing.Bin = bin
 			}
 
+			// env の追加 / 削除 (issue #105)
+			if len(envs) > 0 || len(unsetEnvs) > 0 {
+				if existing.Env == nil {
+					existing.Env = make(map[string]string)
+				}
+				for _, kv := range envs {
+					k, v, err := parseEnvKeyValue(kv)
+					if err != nil {
+						return err
+					}
+					existing.Env[k] = v
+				}
+				for _, k := range unsetEnvs {
+					if err := validateEnvKey(k); err != nil {
+						return err
+					}
+					delete(existing.Env, k)
+				}
+				// map が空になったら omitempty で JSON から消えるよう nil にする
+				if len(existing.Env) == 0 {
+					existing.Env = nil
+				}
+			}
+
 			if err := bridgecfg.Save(existing); err != nil {
 				return fmt.Errorf("save config: %w", err)
 			}
@@ -97,6 +123,8 @@ func newConfigSetCmd() *cobra.Command {
 	cmd.Flags().StringVar(&displayName, "display-name", "", "display name passed on spawn")
 	cmd.Flags().StringVar(&model, "model", "", "LLM model id passed on spawn (bridge-claude2 only; pass \"\" to clear)")
 	cmd.Flags().StringVar(&bin, "bin", "", "bridge binary file name in $AGENT_HUB_HOME/bin used by spawn / start / restart / watchdog (e.g. bridge-claude2@6019e3d80be5; no '/'; pass \"\" to clear and use the default $AGENT_HUB_HOME/bin/<type>)")
+	cmd.Flags().StringArrayVar(&envs, "env", nil, "add or update environment variable (KEY=VALUE; repeatable)")
+	cmd.Flags().StringArrayVar(&unsetEnvs, "unset-env", nil, "remove environment variable (KEY; repeatable)")
 	return cmd
 }
 
@@ -126,6 +154,9 @@ func newConfigGetCmd() *cobra.Command {
 			fmt.Fprintf(w, "model\t%s\n", configModelDisplay(cfg.Model))
 			fmt.Fprintf(w, "bin\t%s\n", configBinDisplay(cfg.Bin))
 			fmt.Fprintf(w, "state\t%s\n", configStateDisplay(cfg))
+			if len(cfg.Env) > 0 {
+				fmt.Fprintf(w, "env\t%s\n", configEnvDisplay(cfg.Env))
+			}
 			return w.Flush()
 		},
 	}
@@ -146,14 +177,18 @@ func newConfigListCmd() *cobra.Command {
 				return nil
 			}
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "HANDLE\tSTATE\tTYPE\tTENANT\tMODEL\tBIN\tWORKDIR\tDISPLAY_NAME")
+			fmt.Fprintln(w, "HANDLE\tSTATE\tTYPE\tTENANT\tMODEL\tBIN\tENV\tWORKDIR\tDISPLAY_NAME")
 			for _, cfg := range cfgs {
 				bridgeType := cfg.BridgeType
 				if bridgeType == "" {
 					bridgeType = defaultBridgeType
 				}
-				fmt.Fprintf(w, "@%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-					cfg.Handle, configStateDisplay(cfg), bridgeType, cfg.Tenant, configModelDisplay(cfg.Model), configBinDisplay(cfg.Bin), cfg.Workdir, cfg.DisplayName)
+				envDisplay := configEnvDisplay(cfg.Env)
+				if envDisplay == "" {
+					envDisplay = "-"
+				}
+				fmt.Fprintf(w, "@%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					cfg.Handle, configStateDisplay(cfg), bridgeType, cfg.Tenant, configModelDisplay(cfg.Model), configBinDisplay(cfg.Bin), envDisplay, cfg.Workdir, cfg.DisplayName)
 			}
 			return w.Flush()
 		},
@@ -183,6 +218,33 @@ func configBinDisplay(bin string) string {
 		return "(default)"
 	}
 	return bin
+}
+
+// configEnvDisplay は config 表示用: KEY=VALUE を カンマ区切りで表示する (issue #105)。
+func configEnvDisplay(env map[string]string) string {
+	if len(env) == 0 {
+		return ""
+	}
+	var pairs []string
+	for k, v := range env {
+		pairs = append(pairs, k+"="+v)
+	}
+	// sort for deterministic output
+	for i := 0; i < len(pairs); i++ {
+		for j := i + 1; j < len(pairs); j++ {
+			if pairs[i] > pairs[j] {
+				pairs[i], pairs[j] = pairs[j], pairs[i]
+			}
+		}
+	}
+	result := ""
+	for i, p := range pairs {
+		if i > 0 {
+			result += ", "
+		}
+		result += p
+	}
+	return result
 }
 
 // warnBinMissing は config set --bin の値が今の $BIN に無いときに warning を出す。deploy 前に config を
@@ -232,4 +294,46 @@ func newConfigDeleteCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// parseEnvKeyValue parses KEY=VALUE and validates KEY format (issue #105).
+func parseEnvKeyValue(kv string) (string, string, error) {
+	parts := splitOnFirst(kv, '=')
+	if len(parts) != 2 {
+		return "", "", fmt.Errorf("env must be KEY=VALUE (got %q)", kv)
+	}
+	k, v := parts[0], parts[1]
+	if err := validateEnvKey(k); err != nil {
+		return "", "", err
+	}
+	return k, v, nil
+}
+
+// validateEnvKey checks that KEY is [A-Za-z_][A-Za-z0-9_]* (issue #105).
+func validateEnvKey(k string) error {
+	if k == "" {
+		return fmt.Errorf("env key cannot be empty")
+	}
+	for i, r := range k {
+		if i == 0 {
+			if !((r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || r == '_') {
+				return fmt.Errorf("env key %q must start with [A-Za-z_]", k)
+			}
+		} else {
+			if !((r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_') {
+				return fmt.Errorf("env key %q contains invalid character %q (only [A-Za-z0-9_] allowed)", k, r)
+			}
+		}
+	}
+	return nil
+}
+
+// splitOnFirst splits s on the first occurrence of sep.
+func splitOnFirst(s string, sep rune) []string {
+	for i, r := range s {
+		if r == sep {
+			return []string{s[:i], s[i+1:]}
+		}
+	}
+	return []string{s}
 }

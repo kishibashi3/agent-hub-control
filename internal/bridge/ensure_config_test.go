@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -57,7 +58,7 @@ func TestEnsureConfigCreates(t *testing.T) {
 		t.Fatalf("load: %v %v", got, err)
 	}
 	want := bridgecfg.BridgeConfig{Handle: "new", Workdir: "/w", Tenant: "t", BridgeType: defaultBridgeType, DisplayName: "D", Model: "m"}
-	if *got != want {
+	if !reflect.DeepEqual(*got, want) {
 		t.Errorf("config = %+v, want %+v", *got, want)
 	}
 
@@ -179,7 +180,7 @@ func TestSyncSavesConfigForRunningBridges(t *testing.T) {
 
 	if c, _ := bridgecfg.Load(orphan); c == nil {
 		t.Errorf("sync did not save config for adopted orphan @%s", orphan)
-	} else if want := (bridgecfg.BridgeConfig{Handle: orphan, Workdir: wdOrphan, Tenant: "tn", BridgeType: "bridge-fake", DisplayName: "Orphan D", Model: "m-o"}); *c != want {
+	} else if want := (bridgecfg.BridgeConfig{Handle: orphan, Workdir: wdOrphan, Tenant: "tn", BridgeType: "bridge-fake", DisplayName: "Orphan D", Model: "m-o"}); !reflect.DeepEqual(*c, want) {
 		t.Errorf("orphan config = %+v, want %+v", *c, want)
 	}
 	if c, _ := bridgecfg.Load(tracked); c == nil {
