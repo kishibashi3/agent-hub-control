@@ -92,7 +92,11 @@ func NewSpawnCmd() *cobra.Command {
 
 			// 明示的な spawn は config の stopped_at を消す (issue #98)。消すのは runSpawn が running
 			// チェックを通った後 (PR #102 review Minor 2)。config が無ければ消すものも無い。
-			return runSpawn(participant, bridgeType, workdir, tenant, displayName, ms, bs, timeout, stoppedClear)
+			var configEnv map[string]string
+			if cfg != nil {
+				configEnv = cfg.Env
+			}
+			return runSpawn(participant, bridgeType, workdir, tenant, displayName, ms, bs, configEnv, timeout, stoppedClear)
 		},
 	}
 
@@ -152,7 +156,7 @@ type errStoppedInConfig struct{ since string }
 
 func (e *errStoppedInConfig) Error() string { return "stopped since " + e.since }
 
-func runSpawn(participant, bridgeType, workdir, tenantFlag, displayName string, model modelSpec, bin binSpec, timeoutS int, stopped stoppedPolicy) error {
+func runSpawn(participant, bridgeType, workdir, tenantFlag, displayName string, model modelSpec, bin binSpec, configEnv map[string]string, timeoutS int, stopped stoppedPolicy) error {
 	if !validHandle.MatchString(participant) {
 		return fmt.Errorf("invalid handle %q: only [a-zA-Z0-9_-] allowed", participant)
 	}
@@ -274,6 +278,36 @@ func runSpawn(participant, bridgeType, workdir, tenantFlag, displayName string, 
 	}
 
 	proc := exec.Command(binary.Path, args...)
+
+	// config の env を継承 env に追加する (issue #105)。同じ KEY は config が勝つ。
+	if len(configEnv) > 0 {
+		proc.Env = os.Environ()
+		var addedKeys []string
+		for k, v := range configEnv {
+			proc.Env = append(proc.Env, k+"="+v)
+			addedKeys = append(addedKeys, k)
+		}
+		// 起動ログに追加した KEY を表示する
+		if len(addedKeys) > 0 {
+			// sort for deterministic output
+			for i := 0; i < len(addedKeys); i++ {
+				for j := i + 1; j < len(addedKeys); j++ {
+					if addedKeys[i] > addedKeys[j] {
+						addedKeys[i], addedKeys[j] = addedKeys[j], addedKeys[i]
+					}
+				}
+			}
+			envKeysDisplay := ""
+			for i, k := range addedKeys {
+				if i > 0 {
+					envKeysDisplay += ", "
+				}
+				envKeysDisplay += k
+			}
+			fmt.Fprintf(os.Stderr, "note: config env added: %s\n", envKeysDisplay)
+		}
+	}
+
 	logOut, err := os.OpenFile(logPath, os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		unlock()
