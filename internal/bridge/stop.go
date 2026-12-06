@@ -153,6 +153,19 @@ func stopProcess(user string, timeout time.Duration, marked bool) error {
 	if entry != nil {
 		recordedPID = entry.PID
 	}
+	// 止めている最中の印 (state/<handle>.stopping) を置く (issue #106 項目 3)。ready 待ち中の spawn が
+	// これを見て config を作らない / 作った直後なら stopped_at を付ける。終わるときは印を消す前に、
+	// spawn が先に作っていた config へ stopped_at を付ける。印が書けなくても止めるのは続ける。
+	if err := state.MarkStopping(user, livePID); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: cannot write stopping marker for @%s: %v\n", user, err)
+	} else {
+		defer func() {
+			if _, err := bridgecfg.MarkStopped(user, time.Now()); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: record stopped_at in bridge config (fleet may start @%s again): %v\n", user, err)
+			}
+			state.ClearStopping(user)
+		}()
+	}
 	unlock()
 	locked = false
 
