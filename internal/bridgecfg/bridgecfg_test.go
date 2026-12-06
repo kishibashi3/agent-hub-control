@@ -2,9 +2,11 @@ package bridgecfg
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -137,5 +139,40 @@ func TestLoadUsesFileNameAsHandle(t *testing.T) {
 			names = append(names, e.Name())
 		}
 		t.Errorf("MarkStopped wrote to another file: %v", names)
+	}
+}
+
+// TestConcurrentSaveLeavesValidJSON: 同じ handle への並行 Save で壊れた JSON が残らず、tmp も残らない (issue #103)。
+func TestConcurrentSaveLeavesValidJSON(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	const n = 32
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			errs <- Save(&BridgeConfig{Handle: "alpha", Workdir: "/w", DisplayName: fmt.Sprintf("writer-%d-%s", i, strings.Repeat("x", 4096))})
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("save: %v", err)
+		}
+	}
+	got, err := Load("alpha")
+	if err != nil || got == nil {
+		t.Fatalf("load after concurrent saves: %v (%+v)", err, got)
+	}
+	if _, err := ListAll(); err != nil {
+		t.Fatalf("ListAll: %v", err)
+	}
+	path, _ := configPath("alpha")
+	left, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "*.tmp"))
+	if len(left) != 0 {
+		t.Errorf("tmp files left: %v", left)
 	}
 }
