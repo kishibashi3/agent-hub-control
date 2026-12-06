@@ -65,7 +65,7 @@ func TestIsRunningGhostPID(t *testing.T) {
 		t.Skip("relies on /proc/<pid>/cmdline and /proc/<pid>/stat")
 	}
 	for _, typ := range []string{"", "bridge-claude2"} {
-		e := &state.Entry{Handle: "ntv-batch-coder", PID: os.Getpid(), BridgeType: typ}
+		e := &state.Entry{Handle: "b-batch-coder", PID: os.Getpid(), BridgeType: typ}
 		if e.IsRunning() {
 			t.Errorf("BridgeType=%q: live non-bridge PID reported as running (ghost)", typ)
 		}
