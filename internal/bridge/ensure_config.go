@@ -4,7 +4,7 @@
 // bridge config (`$XDG_CONFIG_HOME/agenthubctl/bridges/<handle>.json`) にある handle しか起こさない。
 // spawn / sync が state (bridges.json) だけを書いて config を書かないと、その bridge は
 // 「走っているのに宣言的な記録が無い」状態になり、死んだら fleet が何もできない
-// (2026-11-09〜11 に @ntv-infra が約 19 時間放置された)。
+// (2026-11-09〜11 に @b-infra が約 19 時間放置された)。
 package bridge
 
 import (
