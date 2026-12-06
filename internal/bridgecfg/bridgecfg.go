@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -180,6 +181,67 @@ func ClearStopped(handle string) (bool, error) {
 	cfg.StoppedAt = ""
 	if err := Save(cfg); err != nil {
 		return false, err
+	}
+	return true, nil
+}
+
+// ListHandles は config file がある handle の集合を返す。中身は読まない (parse できない config が 1 本あっても
+// 他の handle の処理を止めず、壊れた config を「無い」と見なして作り直さないため。issue #106)。
+func ListHandles() (map[string]bool, error) {
+	dir, err := configDir()
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return map[string]bool{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read config dir: %w", err)
+	}
+	m := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		if e.IsDir() || filepath.Ext(e.Name()) != ".json" {
+			continue
+		}
+		m[strings.TrimSuffix(e.Name(), ".json")] = true
+	}
+	return m, nil
+}
+
+// CreateIfAbsent は config が無いときだけ作る (create-only)。作ったら true。既にあれば何も書かず false。
+// 一時 file に書いてから link(2) で置くので、同時に走る `config set` / 別の ensure の file を上書きしない
+// (Load → Save の隙間で上書きしていた。issue #106 項目 3)。
+func CreateIfAbsent(cfg *BridgeConfig) (bool, error) {
+	path, err := configPath(cfg.Handle)
+	if err != nil {
+		return false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return false, fmt.Errorf("mkdir: %w", err)
+	}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return false, fmt.Errorf("marshal: %w", err)
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), cfg.Handle+".*.tmp")
+	if err != nil {
+		return false, fmt.Errorf("create temp: %w", err)
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return false, fmt.Errorf("write: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return false, fmt.Errorf("write: %w", err)
+	}
+	if err := os.Link(tmp, path); err != nil {
+		if os.IsExist(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("link: %w", err)
 	}
 	return true, nil
 }

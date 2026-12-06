@@ -373,6 +373,14 @@ func runSpawn(participant, bridgeType, workdir, tenantFlag, displayName string, 
 	// 走っている bridge が config を持たない状態を作らない (issue #90)。fleet の `start --all` は
 	// config にある handle しか起こさないので、ここで記録しないと死んだあと誰も起こさない。
 	// 既存 config は書き換えない。プロセスは既に ready なので止めずにエラーで知らせる。
+	// ready 待ちの間に `bridge stop` が走ると、config が無い handle では MarkStopped が空振りする。
+	// その後で config を作ると stopped_at 無しになり、fleet が起こし直す (#98 違反)。作る前に、この
+	// プロセスがまだ state 上で自分の pid として生きているかを見る (issue #106 項目 3)。
+	if cur := currentPID(participant); cur != pid {
+		fmt.Fprintf(os.Stderr, "note: @%s was stopped while starting (pid=%d); not saving a bridge config\n", participant, pid)
+		fmt.Printf("ok pid=%d\n", pid)
+		return nil
+	}
 	created, cfgErr := ensureConfig(bridgecfg.BridgeConfig{
 		Handle:      participant,
 		Workdir:     wd,
@@ -383,6 +391,10 @@ func runSpawn(participant, bridgeType, workdir, tenantFlag, displayName string, 
 	})
 	if cfgErr != nil {
 		return fmt.Errorf("@%s is running (pid=%d) but saving its bridge config failed: %w (fleet `bridge start --all` will NOT revive it until a config exists)", participant, pid, cfgErr)
+	}
+	if created && currentPID(participant) != pid {
+		// 作る直前に stop が走った場合の取り残し: 止めてある印を付ける。
+		_, _ = bridgecfg.MarkStopped(participant, time.Now())
 	}
 	if created {
 		fmt.Fprintf(os.Stderr, "saved bridge config for @%s (fleet `bridge start --all` can now revive it)\n", participant)
