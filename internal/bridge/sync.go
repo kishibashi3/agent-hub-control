@@ -78,8 +78,14 @@ func runSync(dryRun bool) error {
 		return fmt.Errorf("check bridge configs: %w", err)
 	}
 
+	// ── 2c. 修正前の sync が "<type>@<rev>" で記録した type の検出 (issue #108) ──
+	badTypeState, badTypeCfg, err := findPinnedTypeRecords(st)
+	if err != nil {
+		return fmt.Errorf("check recorded bridge types: %w", err)
+	}
+
 	// ── 3. 変更内容を表示 ─────────────────────────────────────────────
-	changed := len(dead) > 0 || len(orphans) > 0 || len(missingCfg) > 0
+	changed := len(dead) > 0 || len(orphans) > 0 || len(missingCfg) > 0 || len(badTypeState) > 0 || len(badTypeCfg) > 0
 
 	if !changed {
 		fmt.Println("bridges.json and bridge configs are in sync with running processes")
@@ -98,7 +104,32 @@ func runSync(dryRun bool) error {
 		}
 	}
 
+	for _, h := range badTypeState {
+		if dryRun {
+			fmt.Printf("would fix bridge type %q of @%s in bridges.json\n", st.Bridges[h].BridgeType, h)
+		} else {
+			e := st.Bridges[h]
+			fmt.Printf("fixing bridge type %q of @%s in bridges.json\n", e.BridgeType, h)
+			e.BridgeType = stripPinnedRev(e.BridgeType)
+		}
+	}
+	for _, c := range badTypeCfg {
+		if dryRun {
+			fmt.Printf("would fix bridge type %q of @%s in bridge config\n", c.BridgeType, c.Handle)
+		} else {
+			fmt.Printf("fixing bridge type %q of @%s in bridge config\n", c.BridgeType, c.Handle)
+			c.BridgeType = stripPinnedRev(c.BridgeType)
+			if err := bridgecfg.Save(c); err != nil {
+				return fmt.Errorf("fix bridge config of @%s: %w", c.Handle, err)
+			}
+		}
+	}
+
 	if len(orphans) > 0 {
+		cfgs, err := configsByHandle()
+		if err != nil {
+			return fmt.Errorf("load bridge configs: %w", err)
+		}
 		for _, o := range orphans {
 			if dryRun {
 				fmt.Printf("would add orphan @%s (pid=%d, workdir=%s)\n", o.handle, o.pid, o.workdir)
@@ -119,9 +150,7 @@ func runSync(dryRun bool) error {
 					Model:      o.model,
 					Bin:        o.bin,
 				}
-				if o.bin != "" {
-					st.Bridges[o.handle].BinSource = binSourceConfig
-				}
+				st.Bridges[o.handle].BinSource = orphanBinSource(o, cfgs[o.handle])
 				if o.model != "" {
 					st.Bridges[o.handle].ModelSource = modelSourceCmdline
 				}
@@ -157,6 +186,65 @@ func runSync(dryRun bool) error {
 	return nil
 }
 
+// orphanBinSource は取り込む orphan の BinSource を返す (issue #108)。
+// config を sync が新しく作る (cfg == nil)、または既存 config の bin が o.bin と同じなら "config"。
+// それ以外 (config があり bin が空・別の値) で "config" にすると、pinFromConfigOrState が
+// 「config の bin が空 = 固定を外した」と読み、restart / watchdog が固定を外して既定の版で起動し直す。
+// そのため "state" にして、restart が o.bin を引き継ぐようにする。bin が無ければ "" 。
+func orphanBinSource(o orphanEntry, cfg *bridgecfg.BridgeConfig) string {
+	if o.bin == "" {
+		return ""
+	}
+	if cfg == nil || cfg.Bin == o.bin {
+		return binSourceConfig
+	}
+	return binSourceState
+}
+
+func configsByHandle() (map[string]*bridgecfg.BridgeConfig, error) {
+	cfgs, err := bridgecfg.ListAll()
+	if err != nil {
+		return nil, err
+	}
+	m := make(map[string]*bridgecfg.BridgeConfig, len(cfgs))
+	for _, c := range cfgs {
+		m[c.Handle] = c
+	}
+	return m, nil
+}
+
+// findPinnedTypeRecords は type に "@<rev>" が入った state の entry (handle) と bridge config を返す。
+// 修正前の sync が固定した build の argv[0] をそのまま type に記録していたため、読み込み側で直す。
+func findPinnedTypeRecords(st *state.State) ([]string, []*bridgecfg.BridgeConfig, error) {
+	var hs []string
+	for h, e := range st.Bridges {
+		if strings.Contains(e.BridgeType, "@") {
+			hs = append(hs, h)
+		}
+	}
+	sort.Strings(hs)
+	cfgs, err := bridgecfg.ListAll()
+	if err != nil {
+		return nil, nil, err
+	}
+	var cs []*bridgecfg.BridgeConfig
+	for _, c := range cfgs {
+		if strings.Contains(c.BridgeType, "@") {
+			cs = append(cs, c)
+		}
+	}
+	return hs, cs, nil
+}
+
+// stateConfigBin は state の entry から作る config に写す bin。flag (spawn --bin) は
+// その 1 回の spawn 限りの固定なので config に永続化しない (config / state 由来だけ写す)。
+func stateConfigBin(e *state.Entry) string {
+	if e.BinSource == binSourceConfig || e.BinSource == binSourceState {
+		return e.Bin
+	}
+	return ""
+}
+
 // missingConfigs は稼働中 (state 上で running の entry と、これから取り込む orphan) のうち
 // bridge config が無い handle について、起動中プロセスの実パラメータから作る config を返す (issue #90)。
 // Handle 昇順。dead entry は対象外 (止まっているものを fleet に起こさせる宣言はしない)。
@@ -172,7 +260,7 @@ func missingConfigs(st *state.State, orphans []orphanEntry) ([]bridgecfg.BridgeC
 		}
 		out = append(out, bridgecfg.BridgeConfig{
 			Handle: h, Workdir: e.Workdir, Tenant: e.Tenant, BridgeType: e.BridgeType,
-			DisplayName: cmdlineDisplayName(e.PID), Model: e.Model, Bin: e.Bin,
+			DisplayName: cmdlineDisplayName(e.PID), Model: e.Model, Bin: stateConfigBin(e),
 		})
 	}
 	for _, o := range orphans {

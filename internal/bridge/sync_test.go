@@ -1,6 +1,11 @@
 package bridge
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/kishibashi3/agent-hub-control/internal/bridgecfg"
+	"github.com/kishibashi3/agent-hub-control/internal/state"
+)
 
 // TestParseBridgeCmdlineModel: orphan 取り込みが spawn の "-model <id>" を Entry.Model に復元できる (issue #46)。
 // spawn は "-model" で渡すが、手動起動の "--model" も Go flag では同義なので両方拾う。
@@ -48,5 +53,94 @@ func TestPinnedArgv0(t *testing.T) {
 		if got := pinnedBinFromArgv0(tc.argv0); got != tc.want {
 			t.Errorf("pinnedBinFromArgv0(%q) = %q, want %q", tc.argv0, got, tc.want)
 		}
+	}
+}
+
+// config があり bin が無い orphan は BinSource=state になり、restart が固定を引き継ぐ (PR #113 review 指摘 1)。
+func TestOrphanBinSourceKeepsPinOnRestart(t *testing.T) {
+	o := orphanEntry{handle: "a", bin: "bridge-claude2@abc"}
+	cases := []struct {
+		name    string
+		cfg     *bridgecfg.BridgeConfig
+		wantSrc string
+		wantPin string
+	}{
+		{"config 無し (sync が bin 入りで作る)", nil, binSourceConfig, "bridge-claude2@abc"},
+		{"config あり bin 無し", &bridgecfg.BridgeConfig{Handle: "a"}, binSourceState, "bridge-claude2@abc"},
+		{"config の bin が同じ", &bridgecfg.BridgeConfig{Handle: "a", Bin: "bridge-claude2@abc"}, binSourceConfig, "bridge-claude2@abc"},
+		{"config の bin が別", &bridgecfg.BridgeConfig{Handle: "a", Bin: "bridge-claude2@zzz"}, binSourceState, "bridge-claude2@zzz"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := orphanBinSource(o, tc.cfg)
+			if src != tc.wantSrc {
+				t.Errorf("source = %q, want %q", src, tc.wantSrc)
+			}
+			e := &state.Entry{Bin: o.bin, BinSource: src}
+			if got := pinFromConfigOrState(e, tc.cfg).Name; got != tc.wantPin {
+				t.Errorf("pin = %q, want %q", got, tc.wantPin)
+			}
+		})
+	}
+	if got := orphanBinSource(orphanEntry{handle: "a"}, nil); got != "" {
+		t.Errorf("bin 無しの source = %q, want empty", got)
+	}
+}
+
+// 1 回限りの --bin (flag) は config に写さない (指摘 2)。
+func TestStateConfigBin(t *testing.T) {
+	for src, want := range map[string]string{
+		binSourceFlag: "", binSourceEnv: "", binSourceDefault: "",
+		binSourceConfig: "b@1", binSourceState: "b@1",
+	} {
+		if got := stateConfigBin(&state.Entry{Bin: "b@1", BinSource: src}); got != want {
+			t.Errorf("stateConfigBin(%s) = %q, want %q", src, got, want)
+		}
+	}
+}
+
+// missingConfigs: orphan は Bin を写し、config のある handle は対象外 (指摘 4)。
+func TestMissingConfigsBin(t *testing.T) {
+	t.Setenv("AGENT_HUB_HOME", t.TempDir())
+	if err := bridgecfg.Save(&bridgecfg.BridgeConfig{Handle: "have", Workdir: "/w", BridgeType: "bridge-claude2"}); err != nil {
+		t.Fatal(err)
+	}
+	st := &state.State{Bridges: map[string]*state.Entry{}}
+	got, err := missingConfigs(st, []orphanEntry{
+		{handle: "have", bin: "bridge-claude2@x", workdir: "/w", bridgeType: "bridge-claude2"},
+		{handle: "new", bin: "bridge-claude2@abc", workdir: "/w", bridgeType: "bridge-claude2"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Handle != "new" || got[0].Bin != "bridge-claude2@abc" || got[0].BridgeType != "bridge-claude2" {
+		t.Errorf("missingConfigs = %+v", got)
+	}
+}
+
+// 修正前に "@<rev>" 入りで記録された state / config を検出する (指摘 3)。
+func TestFindPinnedTypeRecords(t *testing.T) {
+	t.Setenv("AGENT_HUB_HOME", t.TempDir())
+	for _, c := range []*bridgecfg.BridgeConfig{
+		{Handle: "bad", Workdir: "/w", BridgeType: "bridge-claude2@abc"},
+		{Handle: "ok", Workdir: "/w", BridgeType: "bridge-claude2"},
+	} {
+		if err := bridgecfg.Save(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := &state.State{Bridges: map[string]*state.Entry{
+		"s1": {Handle: "s1", BridgeType: "bridge-claude2@abc"},
+		"s2": {Handle: "s2", BridgeType: "bridge-claude2"},
+	}}
+	hs, cs, err := findPinnedTypeRecords(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hs) != 1 || hs[0] != "s1" || len(cs) != 1 || cs[0].Handle != "bad" {
+		t.Errorf("hs=%v cs=%v", hs, cs)
+	}
+	if stripPinnedRev("bridge-claude2@abc") != "bridge-claude2" {
+		t.Error("stripPinnedRev")
 	}
 }
