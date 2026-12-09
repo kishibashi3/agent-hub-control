@@ -21,11 +21,11 @@ import (
 //
 // Workdir が空の config は `start` が cwd で起動してしまうので作らずエラーにする。
 func ensureConfig(want bridgecfg.BridgeConfig) (bool, error) {
-	existing, err := bridgecfg.Load(want.Handle)
+	have, err := bridgecfg.ListHandles()
 	if err != nil {
 		return false, err
 	}
-	if existing != nil {
+	if have[want.Handle] {
 		return false, nil
 	}
 	if want.Workdir == "" {
@@ -35,10 +35,8 @@ func ensureConfig(want bridgecfg.BridgeConfig) (bool, error) {
 		// 既存の運用 config と同じく type は明示して保存する (default が将来変わっても起動 type が変わらない)。
 		want.BridgeType = defaultBridgeType
 	}
-	if err := bridgecfg.Save(&want); err != nil {
-		return false, err
-	}
-	return true, nil
+	// create-only: 同時に作られた / `config set` された config を上書きしない (issue #106)。
+	return bridgecfg.CreateIfAbsent(&want)
 }
 
 // cmdlineDisplayName は稼働中プロセスの argv から -display-name の値を読む (sync で config を
@@ -63,13 +61,5 @@ func parseDisplayName(args []string) string {
 
 // configuredHandles は config が保存されている handle の集合を返す。
 func configuredHandles() (map[string]bool, error) {
-	cfgs, err := bridgecfg.ListAll()
-	if err != nil {
-		return nil, err
-	}
-	m := make(map[string]bool, len(cfgs))
-	for _, c := range cfgs {
-		m[c.Handle] = true
-	}
-	return m, nil
+	return bridgecfg.ListHandles()
 }

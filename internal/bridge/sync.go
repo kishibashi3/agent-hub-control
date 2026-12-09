@@ -10,9 +10,11 @@ package bridge
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/kishibashi3/agent-hub-control/internal/bridgecfg"
@@ -247,8 +249,29 @@ func findOrphanBridges(st *state.State) ([]orphanEntry, error) {
 		}
 
 		// すでに bridges.json に記録されているか確認
-		if entry := st.Get(handle); entry != nil {
+		// state の PID が死んでいて、同じ handle が別 PID で生きている場合は orphan として取り込む
+		// (dead の削除と同じ 1 回の sync で直す。issue #106 項目 5)。
+		if entry := st.Get(handle); entry != nil && entry.IsRunning() {
 			continue
+		}
+
+		// 他ユーザーのプロセスの argv から state / config を作らない (共有ホスト。issue #106 項目 6)。
+		if !ownedByUs(pid) {
+			fmt.Fprintf(os.Stderr, "warning: skipping orphan pid=%d: not owned by this user\n", pid)
+			continue
+		}
+		if exe, err := state.ReadExe(pid); err != nil || !state.LooksLikeBridgeExe(exe) {
+			fmt.Fprintf(os.Stderr, "warning: skipping orphan pid=%d: executable is not a bridge binary\n", pid)
+			continue
+		}
+
+		// 相対 workdir は config に入れても cwd 次第で別物になるので、プロセスの cwd で絶対にする (項目 2)。
+		if workdir != "" && !filepath.IsAbs(workdir) {
+			if cwd, err := os.Readlink(fmt.Sprintf("/proc/%d/cwd", pid)); err == nil {
+				workdir = filepath.Join(cwd, workdir)
+			} else {
+				workdir = ""
+			}
 		}
 
 		orphans = append(orphans, orphanEntry{
@@ -319,4 +342,14 @@ func parseBridgeCmdline(args []string) (handle, workdir, tenant, bridgeType, mod
 		}
 	}
 	return
+}
+
+// ownedByUs は /proc/<pid> の所有者が自分の uid かを返す。
+func ownedByUs(pid int) bool {
+	fi, err := os.Stat(fmt.Sprintf("/proc/%d", pid))
+	if err != nil {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Getuid()
 }
