@@ -1,0 +1,51 @@
+name: Release binaries
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build and verify Linux amd64 binary
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: amd64
+        run: |
+          dist="$RUNNER_TEMP/dist"
+          mkdir "$dist"
+          revision=$(git rev-parse HEAD)
+          asset="agenthubctl-linux-amd64"
+          go build -trimpath -buildvcs=true \
+            -ldflags "-X main.version=$GITHUB_REF_NAME" \
+            -o "$dist/$asset" ./cmd/agenthubctl
+          go version -m "$dist/$asset" > "$RUNNER_TEMP/$asset.buildinfo"
+          grep -F "vcs.revision=$revision" "$RUNNER_TEMP/$asset.buildinfo"
+          (
+            cd "$dist"
+            sha256sum "$asset" > "$asset.sha256"
+            sha256sum -c "$asset.sha256"
+          )
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/dist/* \
+            --verify-tag --title "$GITHUB_REF_NAME" --notes-file - <<'NOTES'
+          Linux amd64 binary and SHA-256 checksum for agenthubctl.
+
+          @control-coder [bridge-claude2 · claude-sonnet-5-5] (operator-supervised)
+          NOTES
