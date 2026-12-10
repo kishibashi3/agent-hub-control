@@ -105,10 +105,13 @@ func runSync(dryRun bool) error {
 	}
 
 	for _, h := range badTypeState {
+		e, ok := st.Bridges[h]
+		if !ok { // dead として上で削除済み
+			continue
+		}
 		if dryRun {
-			fmt.Printf("would fix bridge type %q of @%s in bridges.json\n", st.Bridges[h].BridgeType, h)
+			fmt.Printf("would fix bridge type %q of @%s in bridges.json\n", e.BridgeType, h)
 		} else {
-			e := st.Bridges[h]
 			fmt.Printf("fixing bridge type %q of @%s in bridges.json\n", e.BridgeType, h)
 			e.BridgeType = stripPinnedRev(e.BridgeType)
 		}
@@ -259,7 +262,7 @@ func missingConfigs(st *state.State, orphans []orphanEntry) ([]bridgecfg.BridgeC
 			continue
 		}
 		out = append(out, bridgecfg.BridgeConfig{
-			Handle: h, Workdir: e.Workdir, Tenant: e.Tenant, BridgeType: e.BridgeType,
+			Handle: h, Workdir: e.Workdir, Tenant: e.Tenant, BridgeType: stripPinnedRev(e.BridgeType),
 			DisplayName: cmdlineDisplayName(e.PID), Model: e.Model, Bin: stateConfigBin(e),
 		})
 	}

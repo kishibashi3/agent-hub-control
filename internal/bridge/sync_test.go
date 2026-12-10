@@ -144,3 +144,36 @@ func TestFindPinnedTypeRecords(t *testing.T) {
 		t.Error("stripPinnedRev")
 	}
 }
+
+// dead entry の type に "@<rev>" があっても sync は panic しない (再レビュー 1)。
+func TestRunSyncDeadEntryWithPinnedType(t *testing.T) {
+	t.Setenv("AGENT_HUB_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	st, err := state.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Bridges["d"] = &state.Entry{Handle: "d", PID: 999999, BridgeType: "bridge-claude2@abc"}
+	if err := st.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := runSync(false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// config の無い稼働中 entry から作る config の type に "@<rev>" を残さない (再レビュー 2)。
+func TestMissingConfigsStripsRevFromState(t *testing.T) {
+	t.Setenv("AGENT_HUB_HOME", t.TempDir())
+	cmd, _ := startTermDelayProc(t, "rev_strip_test_c41", "0")
+	st := &state.State{Bridges: map[string]*state.Entry{
+		"rev_strip_test_c41": {Handle: "rev_strip_test_c41", PID: cmd.Process.Pid, Workdir: "/w", BridgeType: "bridge-claude2@abc"},
+	}}
+	got, err := missingConfigs(st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].BridgeType != "bridge-claude2" {
+		t.Errorf("missingConfigs = %+v", got)
+	}
+}
