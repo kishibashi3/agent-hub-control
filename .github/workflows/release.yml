@@ -33,6 +33,7 @@ jobs:
             -o "$dist/$asset" ./cmd/agenthubctl
           go version -m "$dist/$asset" > "$RUNNER_TEMP/$asset.buildinfo"
           grep -F "vcs.revision=$revision" "$RUNNER_TEMP/$asset.buildinfo"
+          grep -F "vcs.modified=false" "$RUNNER_TEMP/$asset.buildinfo"
           (
             cd "$dist"
             sha256sum "$asset" > "$asset.sha256"
@@ -46,6 +47,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/dist/* \
             --verify-tag --title "$GITHUB_REF_NAME" --notes-file - <<'NOTES'
           Linux amd64 binary and SHA-256 checksum for agenthubctl.
-
-          @control-coder [bridge-claude2 · claude-sonnet-5-5] (operator-supervised)
           NOTES
